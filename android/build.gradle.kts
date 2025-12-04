@@ -1,3 +1,15 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // Versión reciente del plugin de Google Services
+        classpath("com.google.gms:google-services:4.4.2")
+    }
+}
+
+
 allprojects {
     repositories {
         google()
