@@ -7,9 +7,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:label="mjk_tickets_app"
+        android:label="La Botija Tickets"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+
+        <!-- Canal por defecto para notificaciones de Firebase Messaging -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="mjk_tickets_channel" />
 
         <activity
             android:name=".MainActivity"
@@ -25,9 +30,16 @@
                 android:name="io.flutter.embedding.android.NormalTheme"
                 android:resource="@style/NormalTheme" />
 
+            <!-- Intent principal para lanzar la app -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Intent para cuando el usuario toca una notificación de FCM -->
+            <intent-filter>
+                <action android:name="FLUTTER_NOTIFICATION_CLICK" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
