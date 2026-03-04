@@ -1,11 +1,12 @@
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:http/http.dart' as http;
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'screens/webview_screen.dart';
+import 'screens/onboarding_screen.dart';
 
 /// Handler para mensajes en background (incluye teléfono bloqueado)
 @pragma('vm:entry-point')
@@ -30,9 +31,9 @@ Future<void> _initLocalNotifications() async {
 
 Future<void> _showForegroundNotification(RemoteMessage message) async {
   const androidDetails = AndroidNotificationDetails(
-    'botija_tickets_channel', // id del canal
-    'Botija Tickets', // nombre del canal
-    channelDescription: 'Notificaciones de tickets',
+    'mjk_tickets_channel', // id del canal
+    'MJK Tickets', // nombre del canal
+    channelDescription: 'Notificaciones de tickets MJK',
     importance: Importance.max,
     priority: Priority.high,
   );
@@ -50,10 +51,6 @@ Future<void> _showForegroundNotification(RemoteMessage message) async {
 /// Clave global para navegar desde callbacks de FCM
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
-/// URL base del panel web
-const String kPanelBaseUrl =
-    'https://majestiksolutions.pythonanywhere.com/tickets/';
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -66,11 +63,17 @@ Future<void> main() async {
   // Inicializar notificaciones locales (para foreground)
   await _initLocalNotifications();
 
-  runApp(const MyApp());
+  // Check enrollment status before run app
+  final prefs = await SharedPreferences.getInstance();
+  final bool isEnrolled = prefs.getBool('is_enrolled') ?? false;
+
+  runApp(MyApp(isEnrolled: isEnrolled));
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key});
+  final bool isEnrolled;
+
+  const MyApp({super.key, required this.isEnrolled});
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -78,9 +81,6 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> {
   String? _token;
-  final TextEditingController _usernameController = TextEditingController();
-  bool _isRegistering = false;
-  String? _registerMessage;
 
   /// Para manejar el caso en el que la app se abre desde una notificación
   /// cuando todavía no existe el Navigator
@@ -150,77 +150,21 @@ class _MyAppState extends State<MyApp> {
     }
   }
 
-  Future<void> _registerDeviceOnServer() async {
-    final username = _usernameController.text.trim();
-
-    if (username.isEmpty || _token == null) {
-      setState(() {
-        _registerMessage =
-            'Escribe el nombre de usuario y espera a que aparezca el token.';
-      });
-      return;
-    }
-
-    setState(() {
-      _isRegistering = true;
-      _registerMessage = null;
-    });
-
-    try {
-      final url = Uri.parse(
-        'https://majestiksolutions.pythonanywhere.com/api/register-device/',
-      );
-
-      final response = await http.post(
-        url,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'username': username,
-          'fcm_token': _token,
-        }),
-      );
-
-      if (!mounted) return;
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        setState(() {
-          _registerMessage =
-              '✅ Dispositivo registrado correctamente para el usuario "$username".';
-        });
-      } else {
-        setState(() {
-          _registerMessage =
-              '❌ Error (${response.statusCode}): ${response.body}';
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _registerMessage = '❌ Error de red: $e';
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isRegistering = false;
-        });
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _usernameController.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Botija Tickets',
+      debugShowCheckedModeBanner: false,
+      title: 'MJK Tickets',
       navigatorKey: navigatorKey,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFFF6600)),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.orange, // Sunset Orange
+          primary: Colors.orange.shade500,
+          secondary: Colors.orange.shade700,
+          surface: const Color(0xFFFEFCFB),
+        ),
         useMaterial3: true,
+        fontFamily: 'Outfit', // We assume they might add this font later, or it falls back
       ),
       home: Builder(
         builder: (context) {
@@ -238,247 +182,13 @@ class _MyAppState extends State<MyApp> {
             });
           }
 
-          return HomeScreen(
-            token: _token,
-            usernameController: _usernameController,
-            isRegistering: _isRegistering,
-            registerMessage: _registerMessage,
-            onRegisterDevice: _registerDeviceOnServer,
-          );
+          // Routes Logic
+          if (widget.isEnrolled) {
+            return const WebViewScreen(initialUrl: kPanelBaseUrl);
+          } else {
+            return OnboardingScreen(fcmToken: _token);
+          }
         },
-      ),
-    );
-  }
-}
-
-class HomeScreen extends StatelessWidget {
-  final String? token;
-  final TextEditingController usernameController;
-  final bool isRegistering;
-  final String? registerMessage;
-  final Future<void> Function() onRegisterDevice;
-
-  const HomeScreen({
-    super.key,
-    required this.token,
-    required this.usernameController,
-    required this.isRegistering,
-    required this.registerMessage,
-    required this.onRegisterDevice,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Botija Tickets'),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // LOGO + título
-            Center(
-              child: Column(
-                children: [
-                  Image.asset(
-                    'assets/botija_logo.png',
-                    height: 80,
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Notificaciones y acceso rápido',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            // Tarjeta de token / registro
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Token de este dispositivo:',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SelectableText(
-                      token ?? 'Obteniendo token...',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    const SizedBox(height: 16),
-                    const Divider(),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Registrar este dispositivo en el servidor Django:',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: usernameController,
-                      decoration: const InputDecoration(
-                        labelText:
-                            'Usuario (igual que en la web: erick, malvin, etc.)',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: isRegistering ? null : onRegisterDevice,
-                        icon: isRegistering
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.save),
-                        label: Text(
-                          isRegistering
-                              ? 'Registrando...'
-                              : 'Registrar dispositivo en Botija Tickets',
-                        ),
-                      ),
-                    ),
-                    if (registerMessage != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        registerMessage!,
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // Tarjeta para abrir el panel web
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Panel web de Botija Tickets',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Desde aquí puedes abrir el sistema web de tickets dentro de la app. '
-                      'Inicia sesión una vez y la sesión quedará guardada en el WebView.',
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const WebViewScreen(
-                                initialUrl: kPanelBaseUrl,
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.open_in_browser),
-                        label: const Text('Abrir Botija Tickets'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Pantalla con WebView embebido
-class WebViewScreen extends StatefulWidget {
-  final String initialUrl;
-
-  const WebViewScreen({super.key, required this.initialUrl});
-
-  @override
-  State<WebViewScreen> createState() => _WebViewScreenState();
-}
-
-class _WebViewScreenState extends State<WebViewScreen> {
-  late final WebViewController _controller;
-  bool _isLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageStarted: (_) {
-            setState(() {
-              _isLoading = true;
-            });
-          },
-          onPageFinished: (_) {
-            setState(() {
-              _isLoading = false;
-            });
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(widget.initialUrl));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Botija Tickets'),
-        actions: [
-          IconButton(
-            onPressed: () => _controller.reload(),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: Stack(
-        children: [
-          WebViewWidget(controller: _controller),
-          if (_isLoading)
-            const Center(
-              child: CircularProgressIndicator(),
-            ),
-        ],
       ),
     );
   }
